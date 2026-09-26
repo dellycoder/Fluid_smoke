@@ -1,0 +1,1388 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07040f">
+<title>Ink — WebGL Fluid</title>
+<style>
+  :root {
+    --accent: #b77dff;
+    --panel-bg: rgba(14, 12, 24, 0.46);
+    --panel-border: rgba(255, 255, 255, 0.09);
+    --text: rgba(255, 255, 255, 0.88);
+    --muted: rgba(255, 255, 255, 0.46);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #05040a; color: var(--text);
+    font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+  #fluid {
+    position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+    touch-action: none; cursor: crosshair;
+  }
+
+  /* ---------- Floating control panel ---------- */
+  .panel {
+    position: fixed; top: 16px; right: 16px; width: 248px;
+    padding: 12px 14px 12px;
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    opacity: 0.72;
+    transition: opacity 0.35s ease, transform 0.35s ease;
+    user-select: none; -webkit-user-select: none;
+    z-index: 10;
+  }
+  .panel:hover, .panel:focus-within { opacity: 1; }
+  .panel.hidden { opacity: 0; transform: translateY(-8px); pointer-events: none; }
+  .panel header { display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; font-size: 11px; }
+  .brand i {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 0 12px var(--accent);
+    transition: background 0.4s, box-shadow 0.4s;
+  }
+  .icon-btn {
+    appearance: none; border: 0; background: transparent; color: var(--muted);
+    width: 24px; height: 24px; border-radius: 8px; cursor: pointer; font-size: 16px; line-height: 1;
+    display: grid; place-items: center; transition: color 0.2s, background 0.2s, transform 0.3s;
+  }
+  .icon-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.07); }
+  .panel.collapsed .icon-btn { transform: rotate(180deg); }
+  .panel .body {
+    display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.35s ease, opacity 0.3s ease;
+  }
+  .panel .body > div { overflow: hidden; min-height: 0; }
+  .panel.collapsed .body { grid-template-rows: 0fr; opacity: 0; }
+
+  .ctl { margin-top: 12px; }
+  .ctl .row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  .ctl .row span { color: var(--muted); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .ctl output { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--text); }
+
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 16px; margin: 0;
+    background: transparent; cursor: pointer; --fill: 50%;
+  }
+  input[type=range]:focus { outline: none; }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 3px; border-radius: 3px;
+    background: linear-gradient(90deg, var(--accent) 0 var(--fill), rgba(255, 255, 255, 0.13) var(--fill) 100%);
+  }
+  input[type=range]::-moz-range-track { height: 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.13); }
+  input[type=range]::-moz-range-progress { height: 3px; border-radius: 3px; background: var(--accent); }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 13px; height: 13px; margin-top: -5px; border-radius: 50%;
+    background: #fff; border: 0; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08), 0 0 10px var(--accent);
+    transition: transform 0.15s;
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 13px; height: 13px; border-radius: 50%; background: #fff; border: 0;
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08), 0 0 10px var(--accent);
+  }
+  input[type=range]:active::-webkit-slider-thumb { transform: scale(1.2); }
+  input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent); }
+
+  .palettes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .swatch {
+    appearance: none; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 10px; height: 30px; cursor: pointer;
+    position: relative; padding: 0; overflow: hidden; transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+  }
+  .swatch:hover { transform: translateY(-1px); }
+  .swatch[aria-checked=true] { border-color: rgba(255, 255, 255, 0.75); box-shadow: 0 0 14px var(--glow); }
+  .swatch span {
+    position: absolute; left: 0; right: 0; bottom: 0; font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.92); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); padding-bottom: 2px;
+  }
+
+  .mode {
+    position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 3px;
+    background: rgba(255, 255, 255, 0.06); border-radius: 11px;
+  }
+  .mode button {
+    position: relative; z-index: 1; appearance: none; border: 0; background: transparent; color: var(--muted);
+    padding: 6px 0; font: inherit; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; cursor: pointer;
+    transition: color 0.25s;
+  }
+  .mode button[aria-pressed=true] { color: #fff; }
+  .mode .pill {
+    position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 8px;
+    background: rgba(255, 255, 255, 0.13); box-shadow: 0 0 12px rgba(255, 255, 255, 0.05);
+    transition: transform 0.35s cubic-bezier(.3, 1.4, .5, 1);
+  }
+  .mode.chaos .pill { transform: translateX(100%); background: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+  .foot {
+    margin-top: 12px; display: flex; justify-content: space-between; gap: 8px;
+    font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .foot kbd { font: inherit; padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); color: var(--text); }
+
+  #hint {
+    position: fixed; left: 50%; bottom: 36px; transform: translateX(-50%);
+    font-size: 12px; letter-spacing: 0.3em; text-transform: uppercase; color: rgba(255, 255, 255, 0.55);
+    pointer-events: none; transition: opacity 1.4s ease; white-space: nowrap;
+    text-shadow: 0 0 18px rgba(0, 0, 0, 0.8);
+  }
+  #hint.gone { opacity: 0; }
+
+  #toast {
+    position: fixed; left: 16px; bottom: 16px; font-size: 11px; color: var(--muted); letter-spacing: 0.06em;
+    padding: 6px 10px; border-radius: 8px; background: rgba(14, 12, 24, 0.5); border: 1px solid var(--panel-border);
+    opacity: 0; transition: opacity 0.5s; pointer-events: none;
+  }
+  #toast.show { opacity: 1; }
+
+  /* ---------- Fallback ---------- */
+  #fallback {
+    position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; overflow: hidden;
+    background: #06050c;
+  }
+  #fallback[hidden] { display: none; }
+  #fallback .blob {
+    position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(70px); opacity: 0.55;
+    mix-blend-mode: screen; animation: drift 18s ease-in-out infinite alternate;
+  }
+  #fallback .b1 { background: radial-gradient(circle, #ff2e88, transparent 65%); left: -15vmax; top: -10vmax; }
+  #fallback .b2 { background: radial-gradient(circle, #21d4fd, transparent 65%); right: -20vmax; bottom: -15vmax; animation-delay: -6s; }
+  #fallback .b3 { background: radial-gradient(circle, #8a4dff, transparent 65%); left: 20vmax; bottom: -25vmax; animation-delay: -12s; }
+  @keyframes drift {
+    0% { transform: translate(0, 0) scale(1); }
+    50% { transform: translate(8vmax, 6vmax) scale(1.15); }
+    100% { transform: translate(-6vmax, 10vmax) scale(0.9); }
+  }
+  #fallback .card {
+    position: relative; max-width: 420px; padding: 28px 30px; border-radius: 20px; text-align: left;
+    background: rgba(14, 12, 24, 0.55); border: 1px solid rgba(255, 255, 255, 0.1);
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  }
+  #fallback h1 { margin: 0 0 10px; font-size: 20px; font-weight: 600; letter-spacing: 0.01em; }
+  #fallback p { margin: 0 0 10px; color: rgba(255, 255, 255, 0.66); }
+  #fallback code { font-size: 12px; color: rgba(255, 255, 255, 0.85); }
+  #fallback button {
+    margin-top: 8px; appearance: none; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.08);
+    color: #fff; font: inherit; padding: 8px 14px; border-radius: 10px; cursor: pointer;
+  }
+
+  @media (max-width: 520px) {
+    .panel { top: auto; bottom: 12px; right: 12px; left: 12px; width: auto; }
+    #hint { bottom: auto; top: 28px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #fallback .blob { animation: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="fluid"></canvas>
+
+<aside id="panel" class="panel" aria-label="Fluid controls">
+  <header>
+    <div class="brand"><i></i>Ink</div>
+    <button id="collapse" class="icon-btn" aria-label="Collapse controls" aria-expanded="true">&#x2303;</button>
+  </header>
+  <div class="body"><div>
+    <div class="ctl">
+      <label class="row" for="visc"><span>Viscosity</span><output id="o-visc"></output></label>
+      <input type="range" id="visc" min="0" max="1" step="0.01">
+    </div>
+    <div class="ctl">
+      <label class="row" for="diss"><span>Dissipation</span><output id="o-diss"></output></label>
+      <input type="range" id="diss" min="0" max="1" step="0.01">
+    </div>
+    <div class="ctl">
+      <label class="row" for="vort"><span>Vorticity</span><output id="o-vort"></output></label>
+      <input type="range" id="vort" min="0" max="60" step="1">
+    </div>
+    <div class="ctl">
+      <label class="row" for="rad"><span>Splat radius</span><output id="o-rad"></output></label>
+      <input type="range" id="rad" min="0.08" max="1" step="0.01">
+    </div>
+    <div class="ctl">
+      <div class="row"><span>Palette</span></div>
+      <div class="palettes" id="palettes" role="radiogroup" aria-label="Color palette"></div>
+    </div>
+    <div class="ctl">
+      <div class="mode" id="mode" role="group" aria-label="Forcing mode">
+        <span class="pill"></span>
+        <button type="button" data-mode="calm" aria-pressed="true">Calm</button>
+        <button type="button" data-mode="chaos" aria-pressed="false">Chaos</button>
+      </div>
+    </div>
+    <div class="foot">
+      <span id="stats">— fps</span>
+      <span><kbd>H</kbd> hide · <kbd>Space</kbd> burst</span>
+    </div>
+  </div></div>
+</aside>
+
+<div id="hint">Drag to stir the ink</div>
+<div id="toast"></div>
+
+<div id="fallback" hidden>
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+  <div class="card">
+    <h1 id="fb-title">This ink needs WebGL</h1>
+    <p id="fb-msg">Your browser or GPU didn't give us a WebGL context with floating-point render targets, so the fluid can't run here.</p>
+    <p>Try a recent Chrome, Edge, Firefox or Safari, and make sure hardware acceleration is enabled in your browser settings.</p>
+    <p><code id="fb-detail"></code></p>
+    <button type="button" onclick="location.reload()">Try again</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+(() => {
+  // ==========================================================================
+  //  Configuration
+  // ==========================================================================
+  const PALETTES = [
+    { name: 'Nebula', colors: ['#ff2e88', '#8a4dff', '#21d4fd', '#ffb13d'], bgA: '#05030b', bgB: '#140b28', accent: '#b77dff' },
+    { name: 'Lagoon', colors: ['#00ffd0', '#0096ff', '#3d4bff', '#a6ff6e'], bgA: '#010609', bgB: '#03212b', accent: '#2fe0cf' },
+    { name: 'Ember',  colors: ['#ff3b1f', '#ff8a00', '#ffd23f', '#ff2f6d'], bgA: '#080303', bgB: '#221008', accent: '#ff9a3c' },
+  ];
+
+  // Quality ladder: we start at "High" and step down if frame time slips, or
+  // try one step up if the GPU is clearly idling. Sim state is resampled, not reset.
+  const QUALITY = [
+    { name: 'Ultra',   sim: 256, dye: 1440, pressure: 28, bloomIters: 8, bloomRes: 320, scale: 1.0 },
+    { name: 'High',    sim: 192, dye: 1080, pressure: 22, bloomIters: 7, bloomRes: 256, scale: 1.0 },
+    { name: 'Medium',  sim: 160, dye: 800,  pressure: 18, bloomIters: 6, bloomRes: 200, scale: 0.85 },
+    { name: 'Low',     sim: 128, dye: 560,  pressure: 14, bloomIters: 5, bloomRes: 160, scale: 0.7 },
+    { name: 'Minimal', sim: 96,  dye: 400,  pressure: 10, bloomIters: 0, bloomRes: 96,  scale: 0.55 },
+  ];
+  const START_LEVEL = 1;
+  const MAX_CANVAS_PIXELS = 2560 * 1600;
+  const IDLE_DELAY = 5000;
+  const MAX_SPLATS = 12;           // splats batched per full-screen pass
+
+  const settings = {
+    viscosity: 0.08,   // 0..1 slider
+    dissipation: 0.42, // 0..1 slider (exponential mapping)
+    vorticity: 24,
+    radius: 0.3,
+    palette: 0,
+    chaos: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('fluid');
+
+  function showFallback(title, msg, detail) {
+    canvas.style.display = 'none';
+    $('panel').style.display = 'none';
+    $('hint').style.display = 'none';
+    if (title) $('fb-title').textContent = title;
+    if (msg) $('fb-msg').textContent = msg;
+    $('fb-detail').textContent = detail || '';
+    $('fallback').hidden = false;
+  }
+
+  // ==========================================================================
+  //  WebGL context + capability detection
+  // ==========================================================================
+  function supportRenderTextureFormat(gl, internalFormat, format, type) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, 4, 4, 0, format, type, null);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(tex);
+    return ok;
+  }
+
+  function initGL() {
+    const attrs = { alpha: false, depth: false, stencil: false, antialias: false,
+                    preserveDrawingBuffer: false, powerPreference: 'high-performance' };
+    let gl = null;
+    try { gl = canvas.getContext('webgl2', attrs); } catch (e) { /* ignore */ }
+    const isWebGL2 = !!gl;
+    if (!gl) {
+      try { gl = canvas.getContext('webgl', attrs) || canvas.getContext('experimental-webgl', attrs); } catch (e) { /* ignore */ }
+    }
+    if (!gl) return { error: 'No WebGL context could be created.' };
+
+    let formats = null, type, linear;
+    if (isWebGL2) {
+      gl.getExtension('EXT_color_buffer_float');
+      gl.getExtension('EXT_color_buffer_half_float');
+      type = gl.HALF_FLOAT;
+      linear = true; // 16F formats are filterable in WebGL2
+      const pick = (list) => list.find((f) => supportRenderTextureFormat(gl, f.internal, f.format, type)) || null;
+      const rgba = pick([{ internal: gl.RGBA16F, format: gl.RGBA }]);
+      const rg = pick([{ internal: gl.RG16F, format: gl.RG }, { internal: gl.RGBA16F, format: gl.RGBA }]);
+      const r = pick([{ internal: gl.R16F, format: gl.RED }, { internal: gl.RG16F, format: gl.RG }, { internal: gl.RGBA16F, format: gl.RGBA }]);
+      if (rgba && rg && r) formats = { rgba, rg, r };
+    } else {
+      const hf = gl.getExtension('OES_texture_half_float');
+      const f = { internal: gl.RGBA, format: gl.RGBA };
+      if (hf && supportRenderTextureFormat(gl, gl.RGBA, gl.RGBA, hf.HALF_FLOAT_OES)) {
+        type = hf.HALF_FLOAT_OES;
+        linear = !!gl.getExtension('OES_texture_half_float_linear');
+        formats = { rgba: f, rg: f, r: f };
+      } else if (gl.getExtension('OES_texture_float') && supportRenderTextureFormat(gl, gl.RGBA, gl.RGBA, gl.FLOAT)) {
+        type = gl.FLOAT;
+        linear = !!gl.getExtension('OES_texture_float_linear');
+        formats = { rgba: f, rg: f, r: f };
+      }
+    }
+    if (!formats) return { error: 'Floating-point render targets are not supported on this GPU.' };
+    return { gl, isWebGL2, formats, type, linear };
+  }
+
+  const ctx = initGL();
+  if (ctx.error) { showFallback(null, null, ctx.error); return; }
+  const { gl, formats, type: texType, linear: supportLinear } = ctx;
+
+  // ==========================================================================
+  //  Shaders
+  // ==========================================================================
+  const baseVertex = `
+    precision highp float;
+    attribute vec2 aPosition;
+    varying vec2 vUv, vL, vR, vT, vB;
+    uniform vec2 texelSize;
+    void main () {
+      vUv = aPosition * 0.5 + 0.5;
+      vL = vUv - vec2(texelSize.x, 0.0);
+      vR = vUv + vec2(texelSize.x, 0.0);
+      vT = vUv + vec2(0.0, texelSize.y);
+      vB = vUv - vec2(0.0, texelSize.y);
+      gl_Position = vec4(aPosition, 0.0, 1.0);
+    }`;
+
+  const copyShader = `
+    precision mediump float;
+    varying vec2 vUv;
+    uniform sampler2D uTexture;
+    void main () { gl_FragColor = texture2D(uTexture, vUv); }`;
+
+  const scaleShader = `
+    precision mediump float;
+    varying vec2 vUv;
+    uniform sampler2D uTexture;
+    uniform float value;
+    void main () { gl_FragColor = value * texture2D(uTexture, vUv); }`;
+
+  // Batched gaussian splats. xy = centre, z = radius, w = swirl strength (vortex ring).
+  const splatShader = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uTarget;
+    uniform float aspectRatio;
+    uniform int uCount;
+    uniform vec4 uSplat[${MAX_SPLATS}];
+    uniform vec3 uColor[${MAX_SPLATS}];
+    void main () {
+      vec3 acc = texture2D(uTarget, vUv).xyz;
+      for (int i = 0; i < ${MAX_SPLATS}; i++) {
+        if (i >= uCount) break;
+        vec4 s = uSplat[i];
+        vec2 p = vUv - s.xy;
+        p.x *= aspectRatio;
+        float g = exp(-dot(p, p) / s.z);
+        acc += uColor[i] * g;
+        acc.xy += s.w * vec2(-p.y, p.x) * inversesqrt(s.z) * g;
+      }
+      gl_FragColor = vec4(acc, 1.0);
+    }`;
+
+  // Semi-Lagrangian advection. Velocity is stored in "screen heights per second".
+  const advectionShader = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uVelocity;
+    uniform sampler2D uSource;
+    uniform vec2 texelSize;
+    uniform vec2 srcTexelSize;
+    uniform vec2 velScale;
+    uniform float dt;
+    uniform float dissipation;
+    vec4 bilerp (sampler2D sam, vec2 uv, vec2 tsize) {
+      vec2 st = uv / tsize - 0.5;
+      vec2 iuv = floor(st);
+      vec2 fuv = fract(st);
+      vec4 a = texture2D(sam, (iuv + vec2(0.5, 0.5)) * tsize);
+      vec4 b = texture2D(sam, (iuv + vec2(1.5, 0.5)) * tsize);
+      vec4 c = texture2D(sam, (iuv + vec2(0.5, 1.5)) * tsize);
+      vec4 d = texture2D(sam, (iuv + vec2(1.5, 1.5)) * tsize);
+      return mix(mix(a, b, fuv.x), mix(c, d, fuv.x), fuv.y);
+    }
+    void main () {
+    #ifdef MANUAL_FILTERING
+      vec2 coord = vUv - dt * bilerp(uVelocity, vUv, texelSize).xy * velScale;
+      vec4 result = bilerp(uSource, coord, srcTexelSize);
+    #else
+      vec2 coord = vUv - dt * texture2D(uVelocity, vUv).xy * velScale;
+      vec4 result = texture2D(uSource, coord);
+    #endif
+      gl_FragColor = result / (1.0 + dissipation * dt);
+    }`;
+
+  const divergenceShader = `
+    precision mediump float;
+    varying highp vec2 vUv, vL, vR, vT, vB;
+    uniform sampler2D uVelocity;
+    void main () {
+      float L = texture2D(uVelocity, vL).x;
+      float R = texture2D(uVelocity, vR).x;
+      float T = texture2D(uVelocity, vT).y;
+      float B = texture2D(uVelocity, vB).y;
+      vec2 C = texture2D(uVelocity, vUv).xy;
+      if (vL.x < 0.0) L = -C.x;
+      if (vR.x > 1.0) R = -C.x;
+      if (vT.y > 1.0) T = -C.y;
+      if (vB.y < 0.0) B = -C.y;
+      gl_FragColor = vec4(0.5 * (R - L + T - B), 0.0, 0.0, 1.0);
+    }`;
+
+  const curlShader = `
+    precision mediump float;
+    varying highp vec2 vUv, vL, vR, vT, vB;
+    uniform sampler2D uVelocity;
+    void main () {
+      float L = texture2D(uVelocity, vL).y;
+      float R = texture2D(uVelocity, vR).y;
+      float T = texture2D(uVelocity, vT).x;
+      float B = texture2D(uVelocity, vB).x;
+      gl_FragColor = vec4(0.5 * (R - L - T + B), 0.0, 0.0, 1.0);
+    }`;
+
+  const vorticityShader = `
+    precision highp float;
+    varying vec2 vUv, vL, vR, vT, vB;
+    uniform sampler2D uVelocity;
+    uniform sampler2D uCurl;
+    uniform float curl;
+    uniform float dt;
+    void main () {
+      float L = texture2D(uCurl, vL).x;
+      float R = texture2D(uCurl, vR).x;
+      float T = texture2D(uCurl, vT).x;
+      float B = texture2D(uCurl, vB).x;
+      float C = texture2D(uCurl, vUv).x;
+      vec2 force = 0.5 * vec2(abs(T) - abs(B), abs(R) - abs(L));
+      force /= length(force) + 0.0001;
+      force *= curl * C;
+      force.y *= -1.0;
+      vec2 vel = texture2D(uVelocity, vUv).xy + force * dt;
+      gl_FragColor = vec4(clamp(vel, -12.0, 12.0), 0.0, 1.0);
+    }`;
+
+  // Implicit viscous diffusion, one Jacobi iteration: (I - a*Lap) v = v0
+  const viscousShader = `
+    precision highp float;
+    varying vec2 vUv, vL, vR, vT, vB;
+    uniform sampler2D uVelocity;
+    uniform sampler2D uVelocity0;
+    uniform float alpha;
+    void main () {
+      vec2 L = texture2D(uVelocity, vL).xy;
+      vec2 R = texture2D(uVelocity, vR).xy;
+      vec2 T = texture2D(uVelocity, vT).xy;
+      vec2 B = texture2D(uVelocity, vB).xy;
+      vec2 v0 = texture2D(uVelocity0, vUv).xy;
+      gl_FragColor = vec4((v0 + alpha * (L + R + T + B)) / (1.0 + 4.0 * alpha), 0.0, 1.0);
+    }`;
+
+  const pressureShader = `
+    precision mediump float;
+    varying highp vec2 vUv, vL, vR, vT, vB;
+    uniform sampler2D uPressure;
+    uniform sampler2D uDivergence;
+    void main () {
+      float L = texture2D(uPressure, vL).x;
+      float R = texture2D(uPressure, vR).x;
+      float T = texture2D(uPressure, vT).x;
+      float B = texture2D(uPressure, vB).x;
+      float div = texture2D(uDivergence, vUv).x;
+      gl_FragColor = vec4((L + R + B + T - div) * 0.25, 0.0, 0.0, 1.0);
+    }`;
+
+  const gradientSubtractShader = `
+    precision mediump float;
+    varying highp vec2 vUv, vL, vR, vT, vB;
+    uniform sampler2D uPressure;
+    uniform sampler2D uVelocity;
+    void main () {
+      float L = texture2D(uPressure, vL).x;
+      float R = texture2D(uPressure, vR).x;
+      float T = texture2D(uPressure, vT).x;
+      float B = texture2D(uPressure, vB).x;
+      vec2 vel = texture2D(uVelocity, vUv).xy - vec2(R - L, T - B);
+      gl_FragColor = vec4(vel, 0.0, 1.0);
+    }`;
+
+  // Divergence-free "stirring" force built from a sum of sinusoidal stream functions.
+  const stirShader = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uVelocity;
+    uniform float aspectRatio;
+    uniform float time;
+    uniform float amp;
+    uniform float dt;
+    vec2 mode (vec2 p, vec2 k, float w, float ph) {
+      float a = dot(k, p) + time * w + ph;
+      return vec2(k.y, -k.x) / length(k) * cos(a);
+    }
+    void main () {
+      vec2 p = vec2(vUv.x * aspectRatio, vUv.y);
+      vec2 f = mode(p, vec2(4.1, 2.7), 0.9, 0.0)
+             + mode(p, vec2(-3.3, 5.2), -1.3, 1.7)
+             + 0.7 * mode(p, vec2(7.9, -6.1), 1.9, 4.2)
+             + 0.5 * mode(p, vec2(-11.0, 9.0), -2.6, 2.3);
+      f *= 0.65 + 0.35 * sin(time * 0.37);
+      gl_FragColor = vec4(texture2D(uVelocity, vUv).xy + f * amp * dt, 0.0, 1.0);
+    }`;
+
+  const bloomPrefilterShader = `
+    precision mediump float;
+    varying vec2 vUv;
+    uniform sampler2D uTexture;
+    uniform vec3 curve;
+    uniform float threshold;
+    void main () {
+      vec3 c = texture2D(uTexture, vUv).rgb;
+      float br = max(c.r, max(c.g, c.b));
+      float rq = clamp(br - curve.x, 0.0, curve.y);
+      rq = curve.z * rq * rq;
+      c *= max(rq, br - threshold) / max(br, 0.0001);
+      gl_FragColor = vec4(c, 1.0);
+    }`;
+
+  const bloomBlurShader = `
+    precision mediump float;
+    varying vec2 vL, vR, vT, vB;
+    uniform sampler2D uTexture;
+    void main () {
+      vec4 sum = texture2D(uTexture, vL) + texture2D(uTexture, vR)
+               + texture2D(uTexture, vT) + texture2D(uTexture, vB);
+      gl_FragColor = sum * 0.25;
+    }`;
+
+  const bloomFinalShader = `
+    precision mediump float;
+    varying vec2 vL, vR, vT, vB;
+    uniform sampler2D uTexture;
+    uniform float intensity;
+    void main () {
+      vec4 sum = texture2D(uTexture, vL) + texture2D(uTexture, vR)
+               + texture2D(uTexture, vT) + texture2D(uTexture, vB);
+      gl_FragColor = sum * 0.25 * intensity;
+    }`;
+
+  const displayShader = `
+    precision highp float;
+    varying vec2 vUv, vL, vR, vT, vB;
+    uniform sampler2D uTexture;
+    uniform sampler2D uBloom;
+    uniform vec2 texelSize;
+    uniform vec3 bgA;
+    uniform vec3 bgB;
+    uniform float time;
+    uniform float aspect;
+    float hash (vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main () {
+      vec3 c = texture2D(uTexture, vUv).rgb;
+
+      // Soft relief lighting from the dye density gradient — gives the ink body.
+      float l = length(texture2D(uTexture, vL).rgb);
+      float r = length(texture2D(uTexture, vR).rgb);
+      float t = length(texture2D(uTexture, vT).rgb);
+      float b = length(texture2D(uTexture, vB).rgb);
+      vec3 n = normalize(vec3(l - r, b - t, length(texelSize) * 1.4));
+      float diffuse = clamp(dot(n, normalize(vec3(-0.35, 0.45, 1.0))) + 0.55, 0.72, 1.08);
+      c *= diffuse;
+
+    #ifdef BLOOM
+      c += texture2D(uBloom, vUv).rgb;
+    #endif
+
+      // Hue-preserving tone map blended with a per-channel one: dense cores glow
+      // slightly toward white while thin wisps keep their saturated colour.
+      float m = max(c.r, max(c.g, c.b));
+      vec3 hueTone = c * (1.0 - exp(-m * 1.5)) / max(m, 0.0001);
+      vec3 chanTone = 1.0 - exp(-c * 1.5);
+      vec3 ink = mix(hueTone, chanTone, 0.35);
+
+      vec2 q = vUv - 0.5;
+      q.x *= aspect;
+      float g = smoothstep(-0.15, 1.15, vUv.y + 0.08 * sin(time * 0.07 + vUv.x * 2.3));
+      vec3 bg = mix(bgA, bgB, g) * (1.0 - 0.6 * dot(q, q));
+      vec3 col = bg * (1.0 - 0.5 * clamp(m, 0.0, 1.0)) + ink;
+
+      col += (hash(gl_FragCoord.xy + fract(time) * 61.0) - 0.5) / 255.0; // dither vs banding
+      gl_FragColor = vec4(col, 1.0);
+    }`;
+
+  // ==========================================================================
+  //  GL helpers
+  // ==========================================================================
+  function compile(kind, source, keywords) {
+    const defs = (keywords || []).map((k) => `#define ${k}\n`).join('');
+    const s = gl.createShader(kind);
+    gl.shaderSource(s, defs + source);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+      throw new Error(gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+
+  const vertexShader = compile(gl.VERTEX_SHADER, baseVertex);
+
+  class Program {
+    constructor(fragSource, keywords) {
+      const p = gl.createProgram();
+      gl.attachShader(p, vertexShader);
+      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fragSource, keywords));
+      gl.bindAttribLocation(p, 0, 'aPosition');
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) {
+        throw new Error(gl.getProgramInfoLog(p));
+      }
+      this.program = p;
+      this.u = {};
+      const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < n; i++) {
+        const name = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, '');
+        this.u[name] = gl.getUniformLocation(p, name);
+      }
+    }
+    bind() { gl.useProgram(this.program); return this; }
+  }
+
+  let P;
+  try {
+    const manual = supportLinear ? [] : ['MANUAL_FILTERING'];
+    P = {
+      copy: new Program(copyShader),
+      scale: new Program(scaleShader),
+      splat: new Program(splatShader),
+      advection: new Program(advectionShader, manual),
+      divergence: new Program(divergenceShader),
+      curl: new Program(curlShader),
+      vorticity: new Program(vorticityShader),
+      viscous: new Program(viscousShader),
+      pressure: new Program(pressureShader),
+      gradient: new Program(gradientSubtractShader),
+      stir: new Program(stirShader),
+      bloomPrefilter: new Program(bloomPrefilterShader),
+      bloomBlur: new Program(bloomBlurShader),
+      bloomFinal: new Program(bloomFinalShader),
+      display: new Program(displayShader),
+      displayBloom: new Program(displayShader, ['BLOOM']),
+    };
+  } catch (err) {
+    showFallback('The GPU rejected our shaders', 'Something went wrong compiling the fluid shaders on this device.', String(err.message || err).slice(0, 240));
+    return;
+  }
+
+  // Fullscreen quad
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, -1, 1, 1, 1, 1, -1]), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 0, 2, 3]), gl.STATIC_DRAW);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.enableVertexAttribArray(0);
+
+  function blit(target) {
+    if (target) {
+      gl.viewport(0, 0, target.width, target.height);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    } else {
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+  }
+
+  function createFBO(w, h, fmt, filter) {
+    gl.activeTexture(gl.TEXTURE0);
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, fmt.internal, w, h, 0, fmt.format, texType, null);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return {
+      texture, fbo, width: w, height: h, texelX: 1 / w, texelY: 1 / h,
+      attach(unit) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture); return unit; },
+      dispose() { gl.deleteTexture(texture); gl.deleteFramebuffer(fbo); },
+    };
+  }
+
+  function createDoubleFBO(w, h, fmt, filter) {
+    return {
+      width: w, height: h, texelX: 1 / w, texelY: 1 / h,
+      read: createFBO(w, h, fmt, filter),
+      write: createFBO(w, h, fmt, filter),
+      swap() { const t = this.read; this.read = this.write; this.write = t; },
+      dispose() { this.read.dispose(); this.write.dispose(); },
+    };
+  }
+
+  // Resample an existing double FBO into a new size so the scene survives quality changes.
+  function resizeDoubleFBO(target, w, h, fmt, filter) {
+    if (target.width === w && target.height === h) return target;
+    const next = createFBO(w, h, fmt, filter);
+    P.copy.bind();
+    gl.uniform1i(P.copy.u.uTexture, target.read.attach(0));
+    blit(next);
+    target.dispose();
+    target.read = next;
+    target.write = createFBO(w, h, fmt, filter);
+    target.width = w; target.height = h; target.texelX = 1 / w; target.texelY = 1 / h;
+    return target;
+  }
+
+  // ==========================================================================
+  //  Simulation state
+  // ==========================================================================
+  let level = START_LEVEL;
+  let q = QUALITY[level];
+  let dye, velocity, pressure, divergence, curlFBO, velTemp, bloom, bloomChain = [];
+
+  function getResolution(res) {
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    res = Math.min(res, Math.min(w, h)); // never exceed screen pixels
+    let aspect = w / h;
+    if (aspect < 1) aspect = 1 / aspect;
+    const min = Math.max(8, Math.round(res));
+    const max = Math.max(8, Math.round(res * aspect));
+    return w > h ? { w: max, h: min } : { w: min, h: max };
+  }
+
+  function initFramebuffers() {
+    const simRes = getResolution(q.sim);
+    const dyeRes = getResolution(q.dye);
+    const lin = supportLinear ? gl.LINEAR : gl.NEAREST;
+    gl.disable(gl.BLEND);
+
+    if (!dye) dye = createDoubleFBO(dyeRes.w, dyeRes.h, formats.rgba, lin);
+    else dye = resizeDoubleFBO(dye, dyeRes.w, dyeRes.h, formats.rgba, lin);
+
+    if (!velocity) velocity = createDoubleFBO(simRes.w, simRes.h, formats.rg, lin);
+    else velocity = resizeDoubleFBO(velocity, simRes.w, simRes.h, formats.rg, lin);
+
+    if (!pressure) pressure = createDoubleFBO(simRes.w, simRes.h, formats.r, gl.NEAREST);
+    else pressure = resizeDoubleFBO(pressure, simRes.w, simRes.h, formats.r, gl.NEAREST);
+
+    for (const f of [divergence, curlFBO, velTemp]) if (f) f.dispose();
+    divergence = createFBO(simRes.w, simRes.h, formats.r, gl.NEAREST);
+    curlFBO = createFBO(simRes.w, simRes.h, formats.r, gl.NEAREST);
+    velTemp = createFBO(simRes.w, simRes.h, formats.rg, gl.NEAREST);
+
+    initBloom();
+  }
+
+  function initBloom() {
+    if (bloom) bloom.dispose();
+    bloomChain.forEach((f) => f.dispose());
+    bloomChain = [];
+    bloom = null;
+    if (!q.bloomIters) return;
+    const res = getResolution(q.bloomRes);
+    const lin = supportLinear ? gl.LINEAR : gl.NEAREST;
+    bloom = createFBO(res.w, res.h, formats.rgba, lin);
+    for (let i = 0; i < q.bloomIters; i++) {
+      const w = res.w >> (i + 1), h = res.h >> (i + 1);
+      if (w < 2 || h < 2) break;
+      bloomChain.push(createFBO(w, h, formats.rgba, lin));
+    }
+  }
+
+  function resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let w = canvas.clientWidth * dpr * q.scale;
+    let h = canvas.clientHeight * dpr * q.scale;
+    if (w * h > MAX_CANVAS_PIXELS) {
+      const k = Math.sqrt(MAX_CANVAS_PIXELS / (w * h));
+      w *= k; h *= k;
+    }
+    w = Math.max(1, Math.floor(w));
+    h = Math.max(1, Math.floor(h));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+      return true;
+    }
+    return false;
+  }
+
+  // ==========================================================================
+  //  Splat queue (batched)
+  // ==========================================================================
+  const velSplats = [];
+  const dyeSplats = [];
+  const splatA = new Float32Array(MAX_SPLATS * 4);
+  const splatC = new Float32Array(MAX_SPLATS * 3);
+
+  function queueSplat(x, y, fx, fy, swirl, color, radius) {
+    velSplats.push(x, y, radius, swirl, fx, fy, 0);
+    if (color) dyeSplats.push(x, y, radius * 0.9, 0, color[0], color[1], color[2]);
+  }
+
+  function flushSplats(target, list) {
+    const total = list.length / 7;
+    if (!total) return;
+    P.splat.bind();
+    gl.uniform1f(P.splat.u.aspectRatio, canvas.width / canvas.height);
+    for (let start = 0; start < total; start += MAX_SPLATS) {
+      const n = Math.min(MAX_SPLATS, total - start);
+      for (let i = 0; i < n; i++) {
+        const o = (start + i) * 7;
+        splatA.set([list[o], list[o + 1], list[o + 2], list[o + 3]], i * 4);
+        splatC.set([list[o + 4], list[o + 5], list[o + 6]], i * 3);
+      }
+      gl.uniform1i(P.splat.u.uTarget, target.read.attach(0));
+      gl.uniform1i(P.splat.u.uCount, n);
+      gl.uniform4fv(P.splat.u.uSplat, splatA);
+      gl.uniform3fv(P.splat.u.uColor, splatC);
+      blit(target.write);
+      target.swap();
+    }
+    list.length = 0;
+  }
+
+  // ==========================================================================
+  //  Colour
+  // ==========================================================================
+  const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  let paletteRGB = [];
+  function setPalette(i) {
+    settings.palette = i;
+    const pal = PALETTES[i];
+    paletteRGB = pal.colors.map(hexToRgb);
+    document.documentElement.style.setProperty('--accent', pal.accent);
+    document.querySelectorAll('.swatch').forEach((b, j) => b.setAttribute('aria-checked', String(j === i)));
+  }
+  function paletteColor(phase) {
+    const n = paletteRGB.length;
+    const t = ((phase % n) + n) % n;
+    const i = Math.floor(t);
+    let f = t - i;
+    f = f * f * (3 - 2 * f);
+    const a = paletteRGB[i], b = paletteRGB[(i + 1) % n];
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+  }
+
+  // ==========================================================================
+  //  Strokes: pointers and autonomous "ghost" strokes share the same injector
+  // ==========================================================================
+  const splatRadius = () => (settings.radius * settings.radius * 0.02 + 0.0004);
+
+  function newStroke(x, y) {
+    return { x, y, px: x, py: y, path: [], pdx: 0, pdy: 0, swirl: 0, phase: Math.random() * 4, down: true };
+  }
+
+  // Inject force + dye along the segment (x0,y0)->(x1,y1) travelled in segDt seconds.
+  function strokeSegment(s, x0, y0, x1, y1, segDt, strength) {
+    const aspect = canvas.width / canvas.height;
+    const dxh = (x1 - x0) * aspect, dyh = y1 - y0; // in screen-height units
+    const len = Math.hypot(dxh, dyh);
+    if (len < 1e-6) return;
+    segDt = Math.max(segDt, 1 / 240);
+    let speed = len / segDt;
+    const k = speed > 8 ? 8 / speed : 1;
+    const vx = dxh / segDt * k, vy = dyh / segDt * k;
+    speed *= k;
+
+    // Path curvature -> vortex: turning gestures shed eddies in the turning direction.
+    const pl = Math.hypot(s.pdx, s.pdy);
+    if (pl > 1e-6) {
+      const cross = (s.pdx * dyh - s.pdy * dxh) / (pl * len);
+      s.swirl = s.swirl * 0.75 + cross * 0.25;
+    }
+    s.pdx = dxh; s.pdy = dyh;
+
+    const r = splatRadius();
+    const sigma = Math.sqrt(r * 0.5);
+    const n = Math.min(24, Math.max(1, Math.ceil(len / (sigma * 0.6))));
+    const w = (len / n) / (sigma * 2.5); // constant injection per unit path length
+    const chaos = settings.chaos;
+    const gain = (chaos ? 2.1 : 1.25) * strength;
+    const ink = 0.6 * Math.sqrt(strength);
+    let swirl = Math.max(-1, Math.min(1, s.swirl * 4)) * Math.min(speed, 3) * (chaos ? 2.6 : 1.4);
+
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t;
+      let fx = vx * gain * w, fy = vy * gain * w;
+      let sw = swirl * w;
+      if (chaos) {
+        const j = (Math.random() - 0.5) * 1.2;
+        fx += -vy * j * gain * w;
+        fy += vx * j * gain * w;
+        sw += (Math.random() - 0.5) * 3 * Math.min(speed, 3) * w;
+      }
+      s.phase += (len / n) * 1.6;
+      const c = paletteColor(s.phase);
+      const a = ink * w;
+      queueSplat(x, y, fx, fy, sw, [c[0] * a, c[1] * a, c[2] * a], r);
+    }
+  }
+
+  // ---- Pointer input ----
+  const pointers = new Map();
+  let lastInteraction = performance.now();
+  let interacted = false;
+
+  function toUV(e) {
+    const rect = canvas.getBoundingClientRect();
+    return [(e.clientX - rect.left) / rect.width, 1 - (e.clientY - rect.top) / rect.height];
+  }
+  function markInteraction() {
+    lastInteraction = performance.now();
+    if (!interacted) { interacted = true; $('hint').classList.add('gone'); }
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    const [x, y] = toUV(e);
+    const s = newStroke(x, y);
+    pointers.set(e.pointerId, s);
+    markInteraction();
+    // a small bloom of ink where the finger lands
+    const c = paletteColor(s.phase);
+    const r = splatRadius() * 1.4;
+    queueSplat(x, y, 0, 0, (Math.random() - 0.5) * 0.6, [c[0] * 0.35, c[1] * 0.35, c[2] * 0.35], r);
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    const s = pointers.get(e.pointerId);
+    if (!s) return;
+    const events = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+    for (const ev of (events && events.length ? events : [e])) s.path.push(toUV(ev));
+    markInteraction();
+  });
+
+  const endPointer = (e) => { pointers.delete(e.pointerId); };
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener('lostpointercapture', endPointer);
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  function processPointers(dt) {
+    for (const s of pointers.values()) {
+      const pts = s.path;
+      if (!pts.length) {
+        // Held still: ink keeps gently bleeding from the fingertip.
+        const c = paletteColor(s.phase);
+        const a = 0.5 * dt;
+        s.phase += dt * 0.25;
+        queueSplat(s.px, s.py, 0, 0, 0, [c[0] * a, c[1] * a, c[2] * a], splatRadius());
+        continue;
+      }
+      s.path = [];
+      const segDt = dt / pts.length;
+      for (const [x, y] of pts) {
+        strokeSegment(s, s.px, s.py, x, y, segDt, 1);
+        s.px = x; s.py = y;
+      }
+    }
+  }
+
+  // ---- Autonomous strokes (idle + startup + burst) ----
+  const ghosts = [];
+  function spawnGhost(energy = 1) {
+    const x = 0.15 + Math.random() * 0.7, y = 0.15 + Math.random() * 0.7;
+    const s = newStroke(x, y);
+    // aim roughly toward the centre so strokes don't immediately leave the screen
+    const toC = Math.atan2(0.5 - y, 0.5 - x);
+    s.angle = toC + (Math.random() - 0.5) * 2.2;
+    s.turn = (Math.random() - 0.5) * 5;
+    s.speed = (0.28 + Math.random() * 0.25) * energy;
+    s.life = s.maxLife = 0.9 + Math.random() * 0.9;
+    s.energy = energy;
+    ghosts.push(s);
+  }
+  function updateGhosts(dt) {
+    const aspect = canvas.width / canvas.height;
+    for (let i = ghosts.length - 1; i >= 0; i--) {
+      const s = ghosts[i];
+      s.life -= dt;
+      if (s.life <= 0) { ghosts.splice(i, 1); continue; }
+      s.turn += (Math.random() - 0.5) * dt * 12;
+      s.turn = Math.max(-6, Math.min(6, s.turn));
+      s.angle += s.turn * dt;
+      const env = Math.sin(Math.PI * (1 - s.life / s.maxLife)); // fade in & out
+      const nx = s.px + Math.cos(s.angle) * s.speed * dt / aspect;
+      const ny = s.py + Math.sin(s.angle) * s.speed * dt;
+      strokeSegment(s, s.px, s.py, nx, ny, dt, 0.45 * env * s.energy + 0.02);
+      s.px = nx; s.py = ny;
+    }
+  }
+
+  let nextGhost = 0;
+  function idleBehaviour(now) {
+    if (now - lastInteraction < IDLE_DELAY || pointers.size) return;
+    if (now >= nextGhost) {
+      spawnGhost(settings.chaos ? 1.5 : 1);
+      if (settings.chaos && Math.random() < 0.4) spawnGhost(1.3);
+      nextGhost = now + (settings.chaos ? 900 + Math.random() * 1200 : 1800 + Math.random() * 2400);
+    }
+  }
+
+  function burst() {
+    const n = settings.chaos ? 7 : 5;
+    for (let i = 0; i < n; i++) spawnGhost(1.6 + Math.random());
+  }
+
+  // ==========================================================================
+  //  Simulation step
+  // ==========================================================================
+  let simTime = 0;
+
+  function step(dt) {
+    gl.disable(gl.BLEND);
+    const tx = velocity.texelX, ty = velocity.texelY;
+    const simAspect = velocity.width / velocity.height;
+
+    // Vorticity confinement
+    P.curl.bind();
+    gl.uniform2f(P.curl.u.texelSize, tx, ty);
+    gl.uniform1i(P.curl.u.uVelocity, velocity.read.attach(0));
+    blit(curlFBO);
+
+    P.vorticity.bind();
+    gl.uniform2f(P.vorticity.u.texelSize, tx, ty);
+    gl.uniform1i(P.vorticity.u.uVelocity, velocity.read.attach(0));
+    gl.uniform1i(P.vorticity.u.uCurl, curlFBO.attach(1));
+    gl.uniform1f(P.vorticity.u.curl, settings.vorticity * (settings.chaos ? 1.5 : 1));
+    gl.uniform1f(P.vorticity.u.dt, dt);
+    blit(velocity.write);
+    velocity.swap();
+
+    // Background stirring: a whisper in calm mode, a churn in chaos.
+    P.stir.bind();
+    gl.uniform1i(P.stir.u.uVelocity, velocity.read.attach(0));
+    gl.uniform1f(P.stir.u.aspectRatio, simAspect);
+    gl.uniform1f(P.stir.u.time, simTime);
+    gl.uniform1f(P.stir.u.amp, settings.chaos ? 0.55 : 0.035);
+    gl.uniform1f(P.stir.u.dt, dt);
+    blit(velocity.write);
+    velocity.swap();
+
+    // Viscous diffusion (implicit, Jacobi)
+    if (settings.viscosity > 0.001) {
+      const nu = settings.viscosity * settings.viscosity * 0.012; // height^2 / s
+      const alpha = nu * dt * velocity.height * velocity.height;
+      const iters = Math.min(24, 4 + Math.ceil(alpha * 3));
+      P.copy.bind();
+      gl.uniform1i(P.copy.u.uTexture, velocity.read.attach(0));
+      blit(velTemp);
+      P.viscous.bind();
+      gl.uniform2f(P.viscous.u.texelSize, tx, ty);
+      gl.uniform1f(P.viscous.u.alpha, alpha);
+      gl.uniform1i(P.viscous.u.uVelocity0, velTemp.attach(1));
+      for (let i = 0; i < iters; i++) {
+        gl.uniform1i(P.viscous.u.uVelocity, velocity.read.attach(0));
+        blit(velocity.write);
+        velocity.swap();
+      }
+    }
+
+    // Pressure projection
+    P.divergence.bind();
+    gl.uniform2f(P.divergence.u.texelSize, tx, ty);
+    gl.uniform1i(P.divergence.u.uVelocity, velocity.read.attach(0));
+    blit(divergence);
+
+    P.scale.bind();
+    gl.uniform1i(P.scale.u.uTexture, pressure.read.attach(0));
+    gl.uniform1f(P.scale.u.value, 0.8); // warm start
+    blit(pressure.write);
+    pressure.swap();
+
+    P.pressure.bind();
+    gl.uniform2f(P.pressure.u.texelSize, tx, ty);
+    gl.uniform1i(P.pressure.u.uDivergence, divergence.attach(0));
+    for (let i = 0; i < q.pressure; i++) {
+      gl.uniform1i(P.pressure.u.uPressure, pressure.read.attach(1));
+      blit(pressure.write);
+      pressure.swap();
+    }
+
+    P.gradient.bind();
+    gl.uniform2f(P.gradient.u.texelSize, tx, ty);
+    gl.uniform1i(P.gradient.u.uPressure, pressure.read.attach(0));
+    gl.uniform1i(P.gradient.u.uVelocity, velocity.read.attach(1));
+    blit(velocity.write);
+    velocity.swap();
+
+    // Advection
+    const A = P.advection;
+    A.bind();
+    gl.uniform2f(A.u.texelSize, tx, ty);
+    gl.uniform2f(A.u.velScale, 1 / simAspect, 1);
+    gl.uniform1f(A.u.dt, dt);
+    gl.uniform2f(A.u.srcTexelSize, tx, ty);
+    const velId = velocity.read.attach(0);
+    gl.uniform1i(A.u.uVelocity, velId);
+    gl.uniform1i(A.u.uSource, velId);
+    gl.uniform1f(A.u.dissipation, settings.chaos ? 0.12 : 0.22);
+    blit(velocity.write);
+    velocity.swap();
+
+    gl.uniform1i(A.u.uVelocity, velocity.read.attach(0));
+    gl.uniform1i(A.u.uSource, dye.read.attach(1));
+    gl.uniform2f(A.u.srcTexelSize, dye.texelX, dye.texelY);
+    gl.uniform1f(A.u.dissipation, 0.02 * Math.pow(125, settings.dissipation));
+    blit(dye.write);
+    dye.swap();
+  }
+
+  // ==========================================================================
+  //  Rendering
+  // ==========================================================================
+  function applyBloom(source, dest) {
+    if (bloomChain.length < 2) return;
+    gl.disable(gl.BLEND);
+    const threshold = 0.42, knee = threshold * 0.7 + 0.0001;
+    P.bloomPrefilter.bind();
+    gl.uniform3f(P.bloomPrefilter.u.curve, threshold - knee, knee * 2, 0.25 / knee);
+    gl.uniform1f(P.bloomPrefilter.u.threshold, threshold);
+    gl.uniform1i(P.bloomPrefilter.u.uTexture, source.attach(0));
+    blit(dest);
+
+    P.bloomBlur.bind();
+    let last = dest;
+    for (const f of bloomChain) {
+      gl.uniform2f(P.bloomBlur.u.texelSize, last.texelX, last.texelY);
+      gl.uniform1i(P.bloomBlur.u.uTexture, last.attach(0));
+      blit(f);
+      last = f;
+    }
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.enable(gl.BLEND);
+    for (let i = bloomChain.length - 2; i >= 0; i--) {
+      const base = bloomChain[i];
+      gl.uniform2f(P.bloomBlur.u.texelSize, last.texelX, last.texelY);
+      gl.uniform1i(P.bloomBlur.u.uTexture, last.attach(0));
+      blit(base);
+      last = base;
+    }
+    gl.disable(gl.BLEND);
+    P.bloomFinal.bind();
+    gl.uniform2f(P.bloomFinal.u.texelSize, last.texelX, last.texelY);
+    gl.uniform1i(P.bloomFinal.u.uTexture, last.attach(0));
+    gl.uniform1f(P.bloomFinal.u.intensity, 0.5);
+    blit(dest);
+  }
+
+  let bgA = [0, 0, 0], bgB = [0, 0, 0];
+  function render() {
+    const useBloom = bloom && bloomChain.length >= 2;
+    if (useBloom) applyBloom(dye.read, bloom);
+    gl.disable(gl.BLEND);
+    const D = useBloom ? P.displayBloom : P.display;
+    D.bind();
+    gl.uniform2f(D.u.texelSize, dye.texelX, dye.texelY);
+    gl.uniform1i(D.u.uTexture, dye.read.attach(0));
+    if (useBloom) gl.uniform1i(D.u.uBloom, bloom.attach(1));
+    gl.uniform3fv(D.u.bgA, bgA);
+    gl.uniform3fv(D.u.bgB, bgB);
+    gl.uniform1f(D.u.time, simTime);
+    gl.uniform1f(D.u.aspect, canvas.width / canvas.height);
+    blit(null);
+  }
+
+  // Background colours ease between palettes rather than snapping.
+  function updateBackground(dt) {
+    const pal = PALETTES[settings.palette];
+    const ta = hexToRgb(pal.bgA), tb = hexToRgb(pal.bgB);
+    const k = 1 - Math.exp(-dt * 3);
+    for (let i = 0; i < 3; i++) { bgA[i] += (ta[i] - bgA[i]) * k; bgB[i] += (tb[i] - bgB[i]) * k; }
+  }
+
+  // ==========================================================================
+  //  Adaptive quality
+  // ==========================================================================
+  const perf = { samples: [], cooldownUntil: performance.now() + 2000, stableSince: performance.now(), fails: QUALITY.map(() => 0) };
+
+  function setLevel(next, reason) {
+    if (next === level || next < 0 || next >= QUALITY.length) return;
+    level = next;
+    q = QUALITY[level];
+    resizeCanvas();
+    initFramebuffers();
+    perf.samples.length = 0;
+    perf.cooldownUntil = performance.now() + 2000;
+    perf.stableSince = performance.now();
+    toast(`Quality · ${q.name}${reason ? ' — ' + reason : ''}`);
+  }
+
+  function monitor(rawDt, now) {
+    // Gaps over a second are tab switches / debugger pauses, not GPU load.
+    if (rawDt > 1 || document.hidden) { perf.samples.length = 0; perf.stableSince = now; return; }
+    if (now < perf.cooldownUntil) return;
+    perf.samples.push(Math.min(rawDt, 0.1));
+    if (perf.samples.length > 40) perf.samples.shift();
+    const avg = perf.samples.reduce((a, b) => a + b, 0) / perf.samples.length;
+    // Badly overloaded (< 30fps): react after a few frames instead of waiting for a full window.
+    const severe = perf.samples.length >= 8 && avg > 0.034;
+    if (perf.samples.length < 40 && !severe) return;
+    if (avg > 0.0195 && level < QUALITY.length - 1) {
+      perf.fails[level]++;
+      setLevel(level + 1, 'keeping it smooth');
+    } else if (avg > 0.0178) {
+      perf.stableSince = now;
+    } else if (now - perf.stableSince > 10000 && level > 0 && perf.fails[level - 1] < 2) {
+      setLevel(level - 1, 'GPU has headroom');
+    }
+  }
+
+  // ==========================================================================
+  //  UI
+  // ==========================================================================
+  let toastTimer = 0;
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  const sliders = [
+    { id: 'visc', key: 'viscosity', fmt: (v) => v < 0.005 ? 'off' : v.toFixed(2) },
+    { id: 'diss', key: 'dissipation', fmt: (v) => {
+        const half = Math.LN2 / (0.02 * Math.pow(125, v));
+        return half >= 10 ? `${half.toFixed(0)}s` : `${half.toFixed(1)}s`;
+      } },
+    { id: 'vort', key: 'vorticity', fmt: (v) => v.toFixed(0) },
+    { id: 'rad', key: 'radius', fmt: (v) => v.toFixed(2) },
+  ];
+  for (const s of sliders) {
+    const el = $(s.id), out = $('o-' + s.id);
+    const sync = () => {
+      const v = parseFloat(el.value);
+      settings[s.key] = v;
+      out.textContent = s.fmt(v);
+      el.style.setProperty('--fill', ((v - el.min) / (el.max - el.min) * 100) + '%');
+    };
+    el.value = settings[s.key];
+    el.addEventListener('input', sync);
+    sync();
+  }
+  $('o-diss').title = 'Ink half-life';
+
+  const palWrap = $('palettes');
+  PALETTES.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch';
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-label', p.name + ' palette');
+    b.style.background = `linear-gradient(120deg, ${p.colors.join(', ')})`;
+    b.style.setProperty('--glow', p.accent);
+    b.innerHTML = `<span>${p.name}</span>`;
+    b.addEventListener('click', () => setPalette(i));
+    palWrap.appendChild(b);
+  });
+
+  const modeEl = $('mode');
+  function setChaos(on) {
+    settings.chaos = on;
+    modeEl.classList.toggle('chaos', on);
+    modeEl.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.mode === 'chaos') === on)));
+  }
+  modeEl.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => setChaos(b.dataset.mode === 'chaos')));
+
+  const panel = $('panel');
+  $('collapse').addEventListener('click', () => {
+    const c = panel.classList.toggle('collapsed');
+    $('collapse').setAttribute('aria-expanded', String(!c));
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' && e.target.type !== 'range')) return;
+    if (e.key === 'h' || e.key === 'H') panel.classList.toggle('hidden');
+    else if (e.key === 'c' || e.key === 'C') setChaos(!settings.chaos);
+    else if (e.key === ' ') { e.preventDefault(); burst(); markInteraction(); }
+    else if (e.key >= '1' && e.key <= '3') setPalette(+e.key - 1);
+  });
+
+  setTimeout(() => $('hint').classList.add('gone'), 7000);
+
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    running = false;
+    showFallback('The GPU context was lost', 'The graphics driver reset or reclaimed the WebGL context. Reloading usually brings the ink back.', '');
+  });
+
+  // ==========================================================================
+  //  Main loop
+  // ==========================================================================
+  setPalette(settings.palette);
+  const pal0 = PALETTES[settings.palette];
+  bgA = hexToRgb(pal0.bgA); bgB = hexToRgb(pal0.bgB);
+  resizeCanvas();
+  initFramebuffers();
+  for (let i = 0; i < 4; i++) spawnGhost(1.3); // open on something beautiful
+
+  let running = true;
+  let lastTime = performance.now();
+  let statFrames = 0, statTime = 0;
+
+  function frame(now) {
+    if (!running) return;
+    const rawDt = Math.max(0, (now - lastTime) / 1000);
+    lastTime = now;
+    const dt = Math.min(rawDt, 1 / 30);
+    simTime += dt;
+
+    monitor(rawDt, now);
+    if (resizeCanvas()) initFramebuffers();
+
+    idleBehaviour(now);
+    processPointers(dt);
+    updateGhosts(dt);
+    updateBackground(dt);
+
+    gl.disable(gl.BLEND);
+    flushSplats(velocity, velSplats);
+    flushSplats(dye, dyeSplats);
+    if (dt > 0) step(dt);
+    render();
+
+    statFrames++;
+    statTime += rawDt;
+    if (statTime > 0.5) {
+      $('stats').textContent = `${Math.round(statFrames / statTime)} fps · ${q.name}`;
+      $('stats').title = `dye ${dye.width}×${dye.height} · sim ${velocity.width}×${velocity.height}`;
+      statFrames = 0; statTime = 0;
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
